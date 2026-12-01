@@ -315,6 +315,16 @@ const BlogsPage = () => {
                             in progress <span>·</span> draft — only published
                             posts are readable
                         </p>
+                        <p className="ink-faint mt-2 text-[11px]">
+                            subscribe:{' '}
+                            <a
+                                href="/rss.xml"
+                                className="underline underline-offset-2 transition-colors hover:text-[var(--term-blue)]"
+                                style={{ color: 'var(--paper-muted)' }}
+                            >
+                                rss
+                            </a>
+                        </p>
                     </div>
                 </div>
             </CommandLine>

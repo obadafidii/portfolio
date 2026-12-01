@@ -61,6 +61,13 @@ export const metadata: Metadata = {
         images: [ogImageUrl.toString()],
     },
     metadataBase: new URL(info.url),
+    alternates: {
+        types: {
+            'application/rss+xml': [
+                { url: '/rss.xml', title: `${info.name} · Writing` },
+            ],
+        },
+    },
 };
 
 export default function RootLayout({

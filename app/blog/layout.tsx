@@ -7,7 +7,14 @@ export const metadata: Metadata = {
     title: { default: 'Writing', template: `%s · ${info.name}` },
     description:
         'Notes on how systems work: databases, logs, consensus, CPU pipelining, concurrency and compilers.',
-    alternates: { canonical: '/blog' },
+    alternates: {
+        canonical: '/blog',
+        types: {
+            'application/rss+xml': [
+                { url: '/rss.xml', title: `${info.name} · Writing` },
+            ],
+        },
+    },
 };
 
 export default function WritingLayout({
