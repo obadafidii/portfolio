@@ -92,7 +92,7 @@ export interface Resume {
 
 /* ----------------------------------------------------------------- helpers */
 
-const SYNCED = /<!--\s*synced from google docs on (\d{4}-\d{2}-\d{2})\s*-->/;
+const SYNCED = /<!--\s*synced from (?:google docs|resume\.pdf) on (\d{4}-\d{2}-\d{2})\s*-->/;
 
 /**
  * Google Docs rewrites every hyperlink on export as a redirect:
