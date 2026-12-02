@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import info from '@/misc/info';
+import { SubscribeOutput } from '@/components/ui/RssFeed';
 import { getAllBlogs, getReadableBlogs, isReadable } from '@/lib/blogs';
 import type { BlogStatus } from '@/types/blog.type';
 
@@ -126,6 +127,7 @@ export const COMMAND_NAMES = [
     'play',
     'pause',
     'next',
+    'subscribe',
     'whoami',
     'pwd',
     'clear',
@@ -149,6 +151,11 @@ const HELP_ROWS: { name: string; args?: string; help: string }[] = [
     { name: 'play', help: 'play the music' },
     { name: 'pause', help: 'pause the music' },
     { name: 'next', help: 'skip to the next track' },
+    {
+        name: 'subscribe',
+        args: '--rss',
+        help: 'follow new posts in a feed reader',
+    },
     { name: 'whoami', help: 'the short version' },
     { name: 'pwd', help: 'where you are' },
     { name: 'clear', help: 'wipe the screen' },
@@ -291,6 +298,9 @@ export const suggestionsFor = (value: string, cwd: Cwd): string[] => {
                     cwd === '~/writing'
                         ? ['--tags', ...Object.keys(POST_FILTERS)]
                         : ['--tags'];
+                break;
+            case 'subscribe':
+                pool = ['--rss'];
                 break;
             case 'cd':
                 pool = [
@@ -519,6 +529,18 @@ export const runCommand = (
                 </>
             );
         }
+
+        case 'subscribe':
+            if (rest.length === 0 || (rest.length === 1 && arg === '--rss'))
+                return <SubscribeOutput />;
+            return (
+                <>
+                    <Err>subscribe: unknown option: {rest.join(' ')}</Err>
+                    <Hint>
+                        try <Blue>subscribe --rss</Blue>
+                    </Hint>
+                </>
+            );
 
         case 'pwd':
             return <div className="ink-muted mt-1">{cwd}</div>;

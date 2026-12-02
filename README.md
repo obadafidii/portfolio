@@ -86,6 +86,27 @@ cannot call functions or reference imported variables.
 `coverImage: { src, alt }` is optional. The folder determines the URL, and the
 date determines the year.
 
+### Crediting people who worked on a post
+
+Add `contributors` to a post written or reviewed with others. Posts without it
+show no credit line.
+
+```js
+export const post = {
+    // ...title, summary, publishedOn, tags, status
+    contributors: [
+        { name: 'Ada Lovelace', role: 'reviewed', url: 'https://x.com/ada' },
+        { name: 'Alan Turing', role: 'reviewed' },
+        { name: 'Grace Hopper', role: 'edited' },
+    ],
+};
+```
+
+The post header then reads: `written by David Dada · reviewed by Ada Lovelace
+and Alan Turing · edited by Grace Hopper`. `role` is any past-tense verb
+(`reviewed`, `edited`, `co-wrote`, `illustrated`); people with the same role
+are grouped. `url` is optional and must start with `http(s)://` or `mailto:`.
+
 ### Writing a series
 
 Your four-part article is in `content/blog/log`:

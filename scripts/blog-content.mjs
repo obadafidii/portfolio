@@ -70,6 +70,24 @@ function validate(meta, filename, series = false) {
     ) {
         throw new Error(`${filename}: coverImage needs src and alt`);
     }
+    if (meta.contributors !== undefined) {
+        const filled = value => typeof value === 'string' && value.trim();
+        if (
+            !Array.isArray(meta.contributors) ||
+            !meta.contributors.every(
+                person =>
+                    person &&
+                    filled(person.name) &&
+                    filled(person.role) &&
+                    (person.url === undefined ||
+                        /^(https?:\/\/|mailto:)/.test(person.url)),
+            )
+        ) {
+            throw new Error(
+                `${filename}: contributors must be a list of { name, role, url? } with an http(s) or mailto url`,
+            );
+        }
+    }
 }
 
 export async function readCatalog(contentRoot) {
@@ -126,6 +144,9 @@ export async function readCatalog(contentRoot) {
                 tags: meta.tags,
                 status: meta.status,
                 ...(meta.coverImage ? { coverImage: meta.coverImage } : {}),
+                ...(meta.contributors?.length
+                    ? { contributors: meta.contributors }
+                    : {}),
                 ...(group ? { series: folder.name, part: meta.part } : {}),
             };
             sources[key] = filename;

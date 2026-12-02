@@ -10,6 +10,7 @@ import { TableOfContents } from './TableOfContents';
 import { UnpublishedNotice } from './UnpublishedNotice';
 import { PostContent } from './PostContent.generated';
 import { PostNavigation } from './PostNavigation';
+import { PostCredits } from './PostCredits';
 import { PostReactions } from './PostReactions';
 import { GitHubComments } from './GitHubComments';
 import {
@@ -72,6 +73,7 @@ export function PostView({ postKey }: { postKey: string }) {
                     <span className="ink-faint ml-auto hidden text-[11px] sm:inline">
                         {blog.tags.join(' · ')}
                     </span>
+                    <PostCredits contributors={blog.contributors} />
                 </header>
 
                 {navigation}

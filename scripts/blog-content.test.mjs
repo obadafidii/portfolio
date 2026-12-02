@@ -182,3 +182,43 @@ test('metadata is parsed as literal data, never evaluated', () => {
         /missing export const post/,
     );
 });
+
+async function articleFixture(t, post) {
+    const root = await mkdtemp(path.join(tmpdir(), 'portfolio-blog-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const directory = path.join(root, 'content/blog/article');
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+        path.join(directory, 'post.mdx'),
+        `export const post = ${JSON.stringify(post)};\n\n# Body\n`,
+    );
+    return path.join(root, 'content/blog');
+}
+
+test('contributors are optional, kept when present and validated', async t => {
+    const plain = await readCatalog(await articleFixture(t, base));
+    assert.equal('contributors' in plain.posts.article, false);
+
+    const contributors = [
+        { name: 'Ada', role: 'reviewed', url: 'https://example.com/ada' },
+        { name: 'Alan', role: 'edited' },
+    ];
+    const credited = await readCatalog(
+        await articleFixture(t, { ...base, contributors }),
+    );
+    assert.deepEqual(credited.posts.article.contributors, contributors);
+
+    for (const bad of [
+        'Ada',
+        [{ name: 'Ada' }],
+        [{ name: '', role: 'reviewed' }],
+        [{ name: 'Ada', role: 'reviewed', url: 'javascript:alert(1)' }],
+    ]) {
+        await assert.rejects(
+            readCatalog(
+                await articleFixture(t, { ...base, contributors: bad }),
+            ),
+            /contributors must be/,
+        );
+    }
+});

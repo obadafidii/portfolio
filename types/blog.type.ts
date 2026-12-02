@@ -1,5 +1,13 @@
 export type BlogStatus = 'done' | 'in-progress' | 'draft';
 
+/** Someone other than the author who worked on a post. */
+export interface BlogContributor {
+    name: string;
+    /** Past-tense verb shown before "by", e.g. "reviewed", "edited", "co-wrote". */
+    role: string;
+    url?: string;
+}
+
 export interface BlogMetadata {
     title: string;
     summary: string;
@@ -16,6 +24,7 @@ export interface BlogMetadata {
         src: string;
         alt: string;
     };
+    contributors?: BlogContributor[];
 }
 
 export interface BlogSeries extends BlogMetadata {

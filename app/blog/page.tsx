@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { TerminalWindow } from '@/components/layout/TerminalWindow';
+import { RssFeedLink } from '@/components/ui/RssFeed';
 import { CommandLine, Prompt } from '@/components/ui/shell/CommandLine';
 import { getAllBlogs, isReadable } from '@/lib/blogs';
 import type { BlogMetadata, BlogStatus } from '@/types/blog.type';
@@ -33,7 +34,34 @@ const formatDate = (value: string) => {
     return date.toISOString().slice(0, 10);
 };
 
-const Row = ({ post }: { post: BlogMetadata }) => {
+const escapeRegExp = (value: string) =>
+    value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/* Paint every case-insensitive match green, like `grep --color`. */
+const Highlight = ({ text, query }: { text: string; query: string }) => {
+    const needle = query.trim();
+    if (!needle) return <>{text}</>;
+    const parts = text.split(new RegExp(`(${escapeRegExp(needle)})`, 'gi'));
+    return (
+        <>
+            {parts.map((part, index) =>
+                index % 2 === 1 ? (
+                    <mark
+                        key={index}
+                        className="bg-transparent font-semibold"
+                        style={{ color: 'var(--term-green)' }}
+                    >
+                        {part}
+                    </mark>
+                ) : (
+                    part
+                ),
+            )}
+        </>
+    );
+};
+
+const Row = ({ post, query }: { post: BlogMetadata; query: string }) => {
     const status = STATUS_MARK[post.status];
     const readable = isReadable(post);
 
@@ -68,10 +96,10 @@ const Row = ({ post }: { post: BlogMetadata }) => {
                         Part {post.part} ·{' '}
                     </span>
                 ) : null}
-                {post.title}
+                <Highlight text={post.title} query={query} />
             </span>
             <span className="ink-faint hidden text-[11px] sm:inline">
-                {post.tags.join(' · ')}
+                <Highlight text={post.tags.join(' · ')} query={query} />
             </span>
         </>
     );
@@ -96,7 +124,6 @@ const Row = ({ post }: { post: BlogMetadata }) => {
 const BlogsPage = () => {
     const posts = useMemo(() => getAllBlogs(), []);
     const [query, setQuery] = useState('');
-    const [tag, setTag] = useState<string | null>(null);
     const searchRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -136,27 +163,14 @@ const BlogsPage = () => {
         ]?.focus();
     };
 
-    const tags = useMemo(() => {
-        const counts: Record<string, number> = {};
-        posts.forEach(post => {
-            post.tags.forEach(item => {
-                counts[item] = (counts[item] ?? 0) + 1;
-            });
-        });
-        return Object.entries(counts).sort(
-            (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
-        );
-    }, [posts]);
-
     const filtered = useMemo(() => {
         const needle = query.trim().toLowerCase();
         return posts.filter(post => {
-            const matchesTag = !tag || post.tags.includes(tag);
             const haystack =
                 `${post.title} ${post.summary} ${post.tags.join(' ')}`.toLowerCase();
-            return matchesTag && (needle === '' || haystack.includes(needle));
+            return needle === '' || haystack.includes(needle);
         });
-    }, [posts, query, tag]);
+    }, [posts, query]);
 
     const byYear = useMemo(() => {
         const grouped: Record<string, BlogMetadata[]> = {};
@@ -186,12 +200,7 @@ const BlogsPage = () => {
         [posts],
     );
 
-    const flags = [
-        tag ? `--tag=${tag}` : '',
-        query.trim() ? `| grep ${query.trim()}` : '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+    const flags = query.trim() ? `| grep ${query.trim()}` : '';
 
     return (
         <TerminalWindow
@@ -234,6 +243,13 @@ const BlogsPage = () => {
                         / search · ↑↓ move through posts · Enter read · Esc
                         clear search
                     </p>
+                    <p className="ink-faint mt-1 text-[11px]">
+                        <span style={{ color: 'var(--term-green)' }}>✓</span>{' '}
+                        published{' '}
+                        <span style={{ color: 'var(--term-amber)' }}>~</span> in
+                        progress <span>·</span> draft — only published posts are
+                        readable
+                    </p>
 
                     <div className="mt-6 space-y-6" onKeyDown={onRowsKeyDown}>
                         {byYear.map(([year, entries]) => (
@@ -246,6 +262,7 @@ const BlogsPage = () => {
                                         <Row
                                             key={post.slug || post.title}
                                             post={post}
+                                            query={query}
                                         />
                                     ))}
                                 </div>
@@ -262,6 +279,7 @@ const BlogsPage = () => {
                                         <Row
                                             key={post.slug || post.title}
                                             post={post}
+                                            query={query}
                                         />
                                     ))}
                                 </div>
@@ -276,55 +294,9 @@ const BlogsPage = () => {
                     <div className="mt-9">
                         <div className="flex flex-wrap items-baseline gap-x-2">
                             <Prompt cwd="~/writing" />
-                            <span className="term-cmd">ls --tags</span>
+                            <span className="term-cmd">subscribe --rss</span>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                            {tags.map(([name, count]) => (
-                                <button
-                                    key={name}
-                                    type="button"
-                                    onClick={() =>
-                                        setTag(prev =>
-                                            prev === name ? null : name,
-                                        )
-                                    }
-                                    className="cursor-pointer text-[12px] transition-colors"
-                                    style={{
-                                        color:
-                                            tag === name
-                                                ? 'var(--term-green)'
-                                                : 'var(--paper-muted)',
-                                    }}
-                                >
-                                    {name}
-                                    <span className="ink-faint">
-                                        {' '}
-                                        ({count})
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
-                        <p className="ink-faint mt-4 text-[11px]">
-                            <span style={{ color: 'var(--term-green)' }}>
-                                ✓
-                            </span>{' '}
-                            published{' '}
-                            <span style={{ color: 'var(--term-amber)' }}>
-                                ~
-                            </span>{' '}
-                            in progress <span>·</span> draft — only published
-                            posts are readable
-                        </p>
-                        <p className="ink-faint mt-2 text-[11px]">
-                            subscribe:{' '}
-                            <a
-                                href="/rss.xml"
-                                className="underline underline-offset-2 transition-colors hover:text-[var(--term-blue)]"
-                                style={{ color: 'var(--paper-muted)' }}
-                            >
-                                rss
-                            </a>
-                        </p>
+                        <RssFeedLink />
                     </div>
                 </div>
             </CommandLine>
