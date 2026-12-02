@@ -39,7 +39,7 @@ Most compiler courses just explore the basics of lexing and parsing, but underst
 There are several ways to represent a program; the raw syntax, intermediate representation and control-flow graphs. The raw syntax is basically the source code and that is fine but compilers don't necessarily work with this representation. This representation is meant for us mere mortals and not machines.
 
 ## Intermediate Representation
-This is a well-defined structure that the compiler lowers the Abstract Syntax Tree (AST) into allowing for several *computation*, *transformation* and *analysis* to be carried out. There are 2 major categories of IR:
+This is a well-defined structure that the compiler lowers the Abstract Syntax Tree (AST) into allowing for several *computations*, *transformations* and *analysis* to be carried out. There are 2 major categories of IR:
 
 1. Linear IR
 2. Graphical IR
@@ -52,7 +52,7 @@ This represents a program as a flattened structure of instructions, examples in 
 3. Stack-based representation
 
 ## Three-Address-Code
-TAC represents a program as linear instructions made up of at most 3 operands per instruction. Consider this program:
+TAC represents a program as linear instructions made up of at most 3 operands and at most one operator per instruction. Consider this program:
 
 ```mojo
 var a = 10 * 15 + 2
@@ -148,7 +148,7 @@ We are going to read this program in its json representation, I used [emberJSON]
 Each node in the graph is represented by a label (_String_) and maps to the block it holds (_List[BasicBlock]_). Now that we have our basic structure setup, let us build our control-flow-graph.
 
 ## Builder 👷
-First, we have to figure out all _labels_ in the program, think of a label as a tagged portion of a code that a program can go to. We iterate over all codes provided and see if the *code* is an instruction or a label. If it is a label we just create the node for it
+First, we have to figure out all _labels_ in the program, think of a label as a tagged portion of a code that a program can go to assuming we are programming with Assembly. We iterate over all codes provided and see if the *code* is an instruction or a label. If it is a label we just create the node for it
 
 ```mojo
 for code in instructions:
@@ -184,6 +184,14 @@ Awesome! we have our nodes constructed successfully. We need to construct our ba
     - If not, then continue iterating and grouping these instructions
 
 ```mojo
+# used to give each basic block a unique label
+# something like "blk-{block_count}"
+var block_count = 0
+# the graph we are about to build
+var g = Graph()
+# this tracks instructions for each block
+var group: List[Code] = []
+
 for instruction in instructions:
   group.append(instruction.copy())
 
@@ -195,7 +203,7 @@ for instruction in instructions:
     )
     g.add(label, bb^)
     block_count += 1
-    group = []
+    group = [] # clearing the list for next label to avoid instruction spilling
 ```
 There is an issue in this flow, can you spot the issue? Yeah exactly, since we are iterating over list of instructions it is possible we encounter a label again and we don't want to add labels to our set of instructions. For this we check the kind of *code*. If the code is not an instruction, it means we are entering a new region in the program and this calls for a new basic block, what we need to do is 
 
