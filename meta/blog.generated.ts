@@ -20,6 +20,23 @@ export const blogMetadata: Record<string, BlogMetadata> = {
             "alt": "Network cables connected to rows of servers in a data centre"
         }
     },
+    "compiler-and-friends": {
+        "title": "just catching up with a friend: Compiler & Friends 🦝",
+        "summary": "How a catching-up with my friend is leading me to community building",
+        "publishedOn": "2026-11-24T09:00:00.000Z",
+        "year": "2026",
+        "slug": "compiler-and-friends",
+        "tags": [
+            "compiler",
+            "twitter",
+            "community"
+        ],
+        "status": "draft",
+        "coverImage": {
+            "src": "https://res.cloudinary.com/cloudlord/image/upload/v1795536527/portfolio/blog/control-flow-graph-cover.png",
+            "alt": "Hand-drawn control flow graph of basic blocks connected by arrows, including a loop back edge"
+        }
+    },
     "computer-arch": {
         "title": "I Went Back to the Basics",
         "summary": "Why I am revisiting computer architecture from first principles, starting with processing units and stored programs.",
@@ -67,6 +84,24 @@ export const blogMetadata: Record<string, BlogMetadata> = {
         "coverImage": {
             "src": "https://res.cloudinary.com/cloudlord/image/upload/v1790165232/portfolio/blog/cpu-pipelining-cover.webp",
             "alt": "Industrial robots working along an automated factory conveyor"
+        }
+    },
+    "dead-code-elimination": {
+        "title": "Compiler Optimizations: Dead Code Elimination",
+        "summary": "How compilers remove results that cannot affect a program.",
+        "publishedOn": "2026-12-12T00:00:00Z",
+        "year": "2026",
+        "slug": "dead-code-elimination",
+        "tags": [
+            "compiler",
+            "llvm",
+            "mojo",
+            "optimization"
+        ],
+        "status": "done",
+        "coverImage": {
+            "src": "https://res.cloudinary.com/cloudlord/image/upload/v1797086779/dce.png_espf1i.jpg",
+            "alt": "BRIL IR code with dead code crossed"
         }
     },
     "dns": {

@@ -1,0 +1,371 @@
+import { DceWalkthrough } from '@/components/ui/blog/dead-code-elimination/DceWalkthrough';
+import ArticleImage from '@/components/mdx/elements/Img';
+import Img from '@/components/mdx/elements/Img';
+
+export const post = {
+    title: 'Compiler Optimizations: Dead Code Elimination',
+    summary: 'How compilers remove results that cannot affect a program.',
+    publishedOn: '2026-12-12T00:00:00Z',
+    tags: ['compiler', 'llvm', 'mojo', 'optimization'],
+    status: 'done',
+    coverImage: {
+        src: 'https://res.cloudinary.com/cloudlord/image/upload/v1797086779/dce.png_espf1i.jpg',
+        alt: 'BRIL IR code with dead code crossed',
+    },
+};
+
+
+<Img
+    src="https://res.cloudinary.com/cloudlord/image/upload/v1797086779/dce.png_espf1i.jpg"
+    alt="The LLVM wyvern logo"
+    width={700}
+    height={439}
+    caption=""
+/>
+
+<p style={{ textAlign: 'center' }}>
+    <a
+        href="https://res.cloudinary.com/cloudlord/image/upload/v1797086779/dce.png_espf1i.jpg"
+        style={{ color: 'var(--paper-faint)' }}
+    >
+        {'Dead Code Elimination'}
+    </a>
+</p>
+
+# Humans & Compilers
+
+The code we write and the instructions a processor executes are rarely mapped 1:1. High-level languages let us express intent more clearly than binary or assembly, but that clarity can leave work a machine does not need to perform.
+
+> How humans think != How machines think
+
+The compiler is the middleman: it translates the human layer into machine work while preserving the program's meaning. Along the way it runs _passes_—small stages in a manufacturing line, each with one job.
+
+> Passes do not only optimize. Some transform code; others gather information for later passes.
+
+## Dead Code Elimination
+
+One optimization pass is _dead code elimination_ (DCE). It removes instructions whose results cannot affect the program's observable behaviour. This can make the program smaller and, depending on the surrounding code, faster.
+
+1. Reduce program size.
+2. Avoid unnecessary work.
+
+Dead code is often discussed in two forms:
+
+1. Unused instructions, whose results are never read.
+2. Unreachable instructions, which can never execute.
+
+This post focuses on unused instructions. An instruction is removable when its result is unused and evaluating it has no side effects. Unreachable-code elimination is a related, usually separate, control-flow pass.
+
+```
+1. @main {
+2.  a: int = const 4;
+3.  b: int = const 2;
+4.  c: int = const 100;
+5.  d: int = mul a b;
+6.  sum: int = add a b;
+7.  print sum;
+8. }
+```
+
+Instruction 5, `d: int = mul a b`, does not contribute to the program's goal: printing `sum`. `sum` comes from the addition of `a` and `b`; `c` is not used either. Both are candidates for removal.
+
+Compilers cannot rely on a human reading the program. So how do we build the pass?
+
+## Deleting unused instructions
+
+First find the values that are used. A value is used when another instruction names it as an argument: instruction 6 is used by instruction 7, and instructions 2 and 3 are used by instruction 6.
+
+The simplest version uses two passes: collect instruction arguments, then keep only destinations found in that set (plus instructions with side effects).
+
+```mojo
+def dce(mut instructions: List[Code]) -> List[Code]:
+  # Tracks values read by instructions.
+  var used_args: Set[String] = Set[String]()
+
+  # 1. Find all used instructions
+  for code in instructions:
+    if code.is_instr():
+      var instruction = code.instr().copy()
+      for i in instruction.args:
+        used_args.add(i)
+```
+
+<DceWalkthrough variant="used-values" />
+
+After the first pass, `used_args` contains `{a, b, sum}`. Literal constants are not arguments in BRIL, so they do not appear in the set.
+
+Next, inspect each instruction's destination. If a destination is absent from `used_args`, its value has no consumer. That alone is not enough to delete it—we also need to preserve side effects—but it is the core question.
+
+```mojo
+for code in instructions:
+    if code.is_instr():
+      var instruction = code.instr().copy()
+      if instruction.dest and instruction.dest.value() not in used_args:
+        # omit this instruction from the new list
+```
+
+`a`, `b`, and `sum` are in the used-value set, so they survive. `c` and `d` are not. Step through the decision below.
+
+<DceWalkthrough variant="unused" />
+
+`sum` remains because `print` consumes it. The `print` instruction remains for a different reason: it is a side effect.
+
+## Handling side effects
+
+`print` has no destination, but that does not make it useless. It has a side effect: it changes the program's externally observable state. The same is true of a write to a file, even when we discard the return value.
+
+```go
+_, _ := file.Write([]byte("Hello\n"))
+```
+
+This Go code discards the return value, but the write itself is not dead. The file may be read later, and the visible write is part of the program's behaviour.
+
+The same reasoning applies to `print` during DCE.
+
+Our optimized program becomes:
+
+```
+1. @main {
+2.  a: int = const 4;
+3.  b: int = const 2;
+6.  sum: int = add a b;
+7.  print sum;
+8. }
+```
+
+Are we done? Not quite.
+
+## The fixed-point problem
+
+Consider this basic block. The first pass removes only `t3`, but that removal makes `t2` unused. In turn, removing `t2` makes `t1` unused, and so on.
+
+```
+1. @main {
+2.  x: int = const 5;
+3.  t1: int = add x x;
+4.  t2: int = mul t1 x;
+5.  t3: int = sub t2 t1;
+6.  result: int = add x x;
+7.  print result;
+8. }
+```
+
+One pass removes `t3`; the remaining dead instructions only become visible afterward. We must repeat DCE until it no longer changes the block.
+
+The fix is to keep scanning until all dead instructions are gone. Return both the new instruction list and a flag that tells the caller whether anything changed.
+
+```mojo
+def dce(mut instructions: List[Code]) -> Tuple[List[Code], Bool]:
+```
+
+Introduce a variable to track whether the block changed.
+
+```mojo
+def dce(mut instructions: List[Code]) -> Tuple[List[Code], Bool]:
+  # Tracks values read by instructions.
+  var used_args: Set[String] = Set[String]()
+  # Tracks whether this pass removed an instruction.
+  var changed = False
+  ...
+```
+
+At the call site, iterate until a pass removes nothing.
+
+```mojo
+# keep performing dead code elimination
+while True:
+  __match dce(instructions):
+    case (instr, changed):
+      if changed:
+        continue
+      # No deletion means we reached a fixed point.
+      else:
+        break
+```
+
+The final code will now become
+
+```mojo title="dce.mojo"
+  var used_args: Set[String] = Set[String]()
+  var changed: Bool = False
+
+  # 1. Find all used instructions
+  for code in instructions:
+    if code.is_instr():
+      var instruction = code.instr().copy()
+      for i in instruction.args:
+        used_args.add(i)
+
+  # Remove unused, side-effect-free instructions.
+  for idx, code in enumerate(instructions):
+    if code.is_instr():
+      var instruction = code.instr().copy()
+      if instruction.dest and instruction.dest.value() not in used_args:
+        _ = instructions.pop(idx)
+        changed = True
+
+  return (instructions.copy(), changed)
+```
+
+```mojo title="main.mojo"
+var result: List[Code]
+while True:
+  __match dce(instructions):
+    case (instr, changed):
+      if changed:
+        continue
+      else:
+        result = instr.copy()
+        break
+print(result)
+```
+
+<DceWalkthrough variant="fixed-point" />
+
+## DCE from LLVM's point of view
+
+After implementing the simple version, I looked at LLVM's DCE pass. LLVM uses a worklist to avoid rescanning every instruction after each deletion. You can see the entry point in [DCE.cpp](https://github.com/llvm/llvm-project/blob/98bee80b1de8534463e5c8ed64e7d00d459c569e/llvm/lib/Transforms/Scalar/DCE.cpp#L109-L115):
+
+```c++ "title=DCE.cpp"
+PreservedAnalyses DCEPass::run(Function &F, FunctionAnalysisManager &AM) {
+  if (!eliminateDeadCode(F, &AM.getResult<TargetLibraryAnalysis>(F)))
+    return PreservedAnalyses::all();
+
+  PreservedAnalyses PA;
+  PA.preserveSet<CFGAnalyses>();
+  return PA;
+}
+```
+
+The `run` method receives a `Function` and a `FunctionAnalysisManager`. A function contains basic blocks, and basic blocks contain instructions—much like the `@main` examples above.
+
+<ArticleImage
+    src="/blog/dead-code-elimination/llvm-function-hierarchy.png"
+    alt="Nested LLVM program hierarchy: a module contains a function, which contains a basic block, which contains instructions."
+    width={1082}
+    height={942}
+    caption=""
+    maxWidth={700}
+/>
+
+The [function analysis manager](https://llvm.org/docs/NewPassManager.html) provides cached analysis results to passes; it does not itself perform the transformation.
+
+## The deletion routine
+
+The [orchestration layer](https://github.com/llvm/llvm-project/blob/98bee80b1de8534463e5c8ed64e7d00d459c569e/llvm/lib/Transforms/Scalar/DCE.cpp#L89-L107) drives the algorithm, but first look at `DCEInstruction`.
+
+The function handling the dead code elimination starts [here](https://github.com/llvm/llvm-project/blob/98bee80b1de8534463e5c8ed64e7d00d459c569e/llvm/lib/Transforms/Scalar/DCE.cpp#L55-L86)
+
+The routine takes an instruction, a worklist, and `TargetLibraryInfo`. The library information helps LLVM reason about calls and their side effects.
+
+The first check asks whether the instruction is _trivially dead_.
+
+```c++ "title=DCE.cpp"
+if (isInstructionTriviallyDead(I, TLI))
+```
+
+At a high level, LLVM considers an instruction trivially dead when it has no uses and can be discarded without changing behaviour. Terminators, exception-handling pads, instructions with side effects, and values still used by another instruction must stay. The exact predicate has additional cases; [its implementation lives in Local.cpp](https://github.com/llvm/llvm-project/blob/65b95a9d0ae35f78c5c524f4d44187c802ddfa8f/llvm/lib/Transforms/Utils/Local.cpp#L416-L517).
+
+If the instruction is not trivially dead, LLVM returns `false`. Otherwise, it continues with deletion.
+
+LLVM then loops over the instruction's operands—the equivalent of `args` in our BRIL examples.
+
+For each operand, LLVM temporarily detaches it, then checks whether the operand still has users or refers to the instruction being deleted.
+
+```c++ "title=DCE.cpp"
+for (unsigned i = 0, e = I->getNumOperands(); i != e; ++i) {
+  Value *OpV = I->getOperand(i);
+  I->setOperand(i, nullptr);
+
+  if (!OpV->use_empty() || I == OpV)
+    continue;
+```
+
+The `I == OpV` case matters for self-referential loop values, such as a PHI node and its increment:
+
+```llvm
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %next = add i32 %i, 1
+  br label %loop
+```
+
+While deleting an instruction, LLVM avoids treating a self-reference as a newly dead producer. Otherwise, a loop's bookkeeping could be incorrectly placed on the worklist.
+
+LLVM then checks whether an operand is itself an instruction. If it is, and it has become trivially dead, LLVM adds it to the worklist for later deletion.
+
+Once LLVM has considered the operands, it erases the original instruction from its parent block and records the change.
+
+<DceWalkthrough variant="llvm" />
+
+## Orchestration layer
+
+```c++ "title=DCE.cpp"
+if (!eliminateDeadCode(F, &AM.getResult<TargetLibraryAnalysis>(F)))
+  return PreservedAnalyses::all();
+```
+
+The condition calls `eliminateDeadCode`, passing the function and `TargetLibraryInfo`.
+
+```c++ "title=DCE.cpp"
+static bool eliminateDeadCode(Function &F, TargetLibraryInfo *TLI) {
+  bool MadeChange = false;
+  SmallSetVector<Instruction *, 16> WorkList;
+  // Iterate over the original function, only adding insts to the worklist
+  // if they actually need to be revisited. This avoids having to pre-init
+  // the worklist with the entire function's worth of instructions.
+  for (Instruction &I : llvm::make_early_inc_range(instructions(F))) {
+    // We're visiting this instruction now, so make sure it's not in the
+    // worklist from an earlier visit.
+    if (!WorkList.count(&I))
+      MadeChange |= DCEInstruction(&I, WorkList, TLI);
+  }
+
+  while (!WorkList.empty()) {
+    Instruction *I = WorkList.pop_back_val();
+    MadeChange |= DCEInstruction(I, WorkList, TLI);
+  }
+  return MadeChange;
+}
+```
+
+Inside `eliminateDeadCode`, `MadeChange` and `WorkList` correspond to the state in our implementation:
+
+```text
+MadeChange      -> changed
+SmallSetVector  -> Set[Code] of candidate instructions
+```
+
+The responsibilities are similar: both keep track of candidate instructions without duplicates. LLVM's `SmallSetVector` also preserves processing order, so its worklist can efficiently revisit only the definitions that may have become dead after a deletion.
+
+I wrote my DCE before studying LLVM's approach, and it was satisfying to find the same underlying idea: remove one dead result, then revisit the definitions that may have become dead.
+
+Next, LLVM walks every instruction in the function. A function contains basic blocks rather than a flat list, so the `instructions` helper traverses each block. `make_early_inc_range` keeps iteration safe while instructions may be deleted.
+
+```c++
+for (Instruction &I : llvm::make_early_inc_range(instructions(F)))
+```
+
+LLVM checks whether the instruction is already on the worklist; if not, it runs the DCE instruction algorithm. This corresponds to the scans in our `dce` function.
+
+```c++ "title=DCE.cpp"
+if (!WorkList.count(&I))
+  MadeChange |= DCEInstruction(&I, WorkList, TLI);
+```
+
+The final loop is the worklist version of reaching a fixed point: it repeatedly processes instructions made newly dead by an earlier deletion.
+
+```c++ "title=DCE.cpp"
+while (!WorkList.empty()) {
+  Instruction *I = WorkList.pop_back_val();
+  MadeChange |= DCEInstruction(I, WorkList, TLI);
+}
+```
+
+## Conclusion
+I hope you understand now understand the _basic_ concept of dead code elimination. In later blogs I will cover other areas like _adce_, how local value numbering helps dead code elimination and many others. While studying this topic I saw that "deadness" (permit my use of words) or liveliness in compiler is quite broad and spills even into store instructions and arguements. I am going to write more about other "DeadXXX" optimizations used in compilers. Thanks for sticking up to this point. Bye and stay safe.
+
+
+## Resources
+1. [LLVM Pass Manager](https://llvm.org/docs/NewPassManager.html)
+2. [Dead Code Elimination](https://github.com/llvm/llvm-project/blob/98bee80b1de8534463e5c8ed64e7d00d459c569e/llvm/lib/Transforms/Scalar/DCE.cpp)
