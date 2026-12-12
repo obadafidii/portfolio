@@ -333,14 +333,13 @@ for (unsigned i = 0, e = I->getNumOperands(); i != e; ++i) {
 The `I == OpV` case matters for self-referential loop values, such as a PHI node and its increment. Consider the c code below
 
 ```mojo
-def main() {
-    var i = 0
+def main():
+  var i = 0
 
-    while i < 10:
-      i += 1;
-      
-    return 0;
-}
+  while i < 10:
+    i += 1
+    
+  return 0
 ```
 
 ```llvm
