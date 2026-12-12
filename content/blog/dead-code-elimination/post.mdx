@@ -75,7 +75,7 @@ Compilers cannot rely on a human reading the program to know which instruction i
 
 First find the values that are used. A value is used when another instruction names it as an argument: instruction 6 is used by instruction 7, and instructions 2 and 3 are used by instruction 6.
 
-The simplest version uses two passes: collect instruction arguments, then keep only destinations found in that set (plus instructions with side effects).
+The simplest version uses two passes to collect instruction arguments, then keep only destinations found in that set (plus instructions with side effects). We will look into side effects later.
 
 ```mojo
 def dce(mut instructions: List[Code]) -> List[Code]:
@@ -92,9 +92,9 @@ def dce(mut instructions: List[Code]) -> List[Code]:
 
 <DceWalkthrough variant="used-values" />
 
-After the first pass, `used_args` contains `{a, b, sum}`. Literal constants are not arguments in BRIL, so they do not appear in the set.
+After the first pass, *used_args* contains `{a, b, sum}`. Literal constants are not arguments in BRIL, so they do not appear in the set. In LLVM which we will see later, constants are not considered as Instructions.
 
-Next, inspect each instruction's destination. If a destination is absent from `used_args`, its value has no consumer. That alone is not enough to delete it—we also need to preserve side effects—but it is the core question.
+Next, inspect each instruction's destination. If a destination is absent from *used_args*, its value has no consumer, meaning it is never used once in the prgram. That alone is not enough to delete it we also need to preserve side effects but it is the core question.
 
 ```mojo
 for code in instructions:
@@ -104,7 +104,7 @@ for code in instructions:
         # omit this instruction from the new list
 ```
 
-`a`, `b`, and `sum` are in the used-value set, so they survive. `c` and `d` are not. Step through the decision below.
+`a`, `b`, and `sum` are in the *used_args* set, so they survive. `c` and `d` are not. Check it out in the animation below.
 
 <DceWalkthrough variant="unused" />
 
@@ -120,7 +120,7 @@ _, _ := file.Write([]byte("Hello\n"))
 
 This Go code discards the return value, but the write itself is not dead. The file may be read later, and the visible write is part of the program's behaviour.
 
-The same reasoning applies to `print` during DCE.
+The same reasoning applies to `print` during DCE. It externally affects the program state.
 
 Our optimized program becomes:
 
@@ -133,11 +133,11 @@ Our optimized program becomes:
 8. }
 ```
 
-Are we done? Not quite.
+Are we done? Not quite in the next phase we are gonig to break our current thought process.
 
 ## The fixed-point problem
 
-Consider this basic block. The first pass removes only `t3`, but that removal makes `t2` unused. In turn, removing `t2` makes `t1` unused, and so on.
+Consider this basic block. The first time the DCE passes through these instructions it removes `t3` but removing `t3` makes `t2` unused. In turn, removing `t2` makes `t1` unused, and so on. How does one now recursively eliminate dead code in the program?
 
 ```
 1. @main {
@@ -150,15 +150,17 @@ Consider this basic block. The first pass removes only `t3`, but that removal ma
 8. }
 ```
 
-One pass removes `t3`; the remaining dead instructions only become visible afterward. We must repeat DCE until it no longer changes the block.
+When one pass removes `t3` the remaining dead instructions only become visible afterward. We must repeat DCE until it no longer changes the block. 
 
 The fix is to keep scanning until all dead instructions are gone. Return both the new instruction list and a flag that tells the caller whether anything changed.
 
-```mojo
-def dce(mut instructions: List[Code]) -> Tuple[List[Code], Bool]:
+```text "title=mental-model"
+  loop:
+    program_changed = perfrom_dead_code_elimination(program)
+    if not program_changed:
+      break
+    goto loop
 ```
-
-Introduce a variable to track whether the block changed.
 
 ```mojo
 def dce(mut instructions: List[Code]) -> Tuple[List[Code], Bool]:
@@ -186,6 +188,7 @@ while True:
 The final code will now become
 
 ```mojo title="dce.mojo"
+def dce(mut instructions: List[Code]) -> Tuple[List[Code], Bool]:
   var used_args: Set[String] = Set[String]()
   var changed: Bool = False
 
@@ -237,7 +240,7 @@ PreservedAnalyses DCEPass::run(Function &F, FunctionAnalysisManager &AM) {
 }
 ```
 
-The `run` method receives a `Function` and a `FunctionAnalysisManager`. A function contains basic blocks, and basic blocks contain instructions—much like the `@main` examples above.
+The `run` method receives a `Function` and a `FunctionAnalysisManager`. A function contains basic blocks, and basic blocks contain instructions—much like the `@main` BRIL example above.
 
 <ArticleImage
     src="/blog/dead-code-elimination/llvm-function-hierarchy.png"
@@ -256,6 +259,46 @@ The [orchestration layer](https://github.com/llvm/llvm-project/blob/98bee80b1de8
 
 The function handling the dead code elimination starts [here](https://github.com/llvm/llvm-project/blob/98bee80b1de8534463e5c8ed64e7d00d459c569e/llvm/lib/Transforms/Scalar/DCE.cpp#L55-L86)
 
+<details style={{ margin: '1.6rem 0', border: '1px solid var(--code-border)', borderRadius: 4, background: 'var(--code-header-bg)' }}>
+<summary style={{ cursor: 'pointer', padding: '6px 10px', color: 'var(--code-muted)', fontFamily: "var(--font-code), 'Fira Code', monospace", fontSize: 12 }}>DCEInstruction (click to expand)</summary>
+
+```c++ title="DCE.cpp"
+static bool DCEInstruction(Instruction *I,
+                           SmallSetVector<Instruction *, 16> &WorkList,
+                           const TargetLibraryInfo *TLI) {
+  if (isInstructionTriviallyDead(I, TLI)) {
+    if (!DebugCounter::shouldExecute(DCECounter))
+      return false;
+
+    salvageDebugInfo(*I);
+    salvageKnowledge(I);
+
+    // Null out all of the instruction's operands to see if any operand becomes
+    // dead as we go.
+    for (unsigned i = 0, e = I->getNumOperands(); i != e; ++i) {
+      Value *OpV = I->getOperand(i);
+      I->setOperand(i, nullptr);
+
+      if (!OpV->use_empty() || I == OpV)
+        continue;
+
+      // If the operand is an instruction that became dead as we nulled out the
+      // operand, and if it is 'trivially' dead, delete it in a future loop
+      // iteration.
+      if (Instruction *OpI = dyn_cast<Instruction>(OpV))
+        if (isInstructionTriviallyDead(OpI, TLI))
+          WorkList.insert(OpI);
+    }
+
+    I->eraseFromParent();
+    ++DCEEliminated;
+    return true;
+  }
+  return false;
+}
+```
+</details>
+
 The routine takes an instruction, a worklist, and `TargetLibraryInfo`. The library information helps LLVM reason about calls and their side effects.
 
 The first check asks whether the instruction is _trivially dead_.
@@ -264,11 +307,17 @@ The first check asks whether the instruction is _trivially dead_.
 if (isInstructionTriviallyDead(I, TLI))
 ```
 
-At a high level, LLVM considers an instruction trivially dead when it has no uses and can be discarded without changing behaviour. Terminators, exception-handling pads, instructions with side effects, and values still used by another instruction must stay. The exact predicate has additional cases; [its implementation lives in Local.cpp](https://github.com/llvm/llvm-project/blob/65b95a9d0ae35f78c5c524f4d44187c802ddfa8f/llvm/lib/Transforms/Utils/Local.cpp#L416-L517).
+At a high level, LLVM considers an instruction trivially dead when 
+
+1. it has no uses and 
+2. can be discarded without changing behaviour and
+3. it is a terminators or exception-handling pads. 
+
+Instructions with side effects, and values still used by another instruction must stay. The exact predicate has additional cases; [its implementation lives in Local.cpp](https://github.com/llvm/llvm-project/blob/65b95a9d0ae35f78c5c524f4d44187c802ddfa8f/llvm/lib/Transforms/Utils/Local.cpp#L416-L517).
 
 If the instruction is not trivially dead, LLVM returns `false`. Otherwise, it continues with deletion.
 
-LLVM then loops over the instruction's operands—the equivalent of `args` in our BRIL examples.
+LLVM then loops over the instruction's operands this the equivalent of `args` in our BRIL examples.
 
 For each operand, LLVM temporarily detaches it, then checks whether the operand still has users or refers to the instruction being deleted.
 
@@ -281,13 +330,37 @@ for (unsigned i = 0, e = I->getNumOperands(); i != e; ++i) {
     continue;
 ```
 
-The `I == OpV` case matters for self-referential loop values, such as a PHI node and its increment:
+The `I == OpV` case matters for self-referential loop values, such as a PHI node and its increment. Consider the c code below
+
+```mojo
+def main() {
+    var i = 0
+
+    while i < 10:
+      i += 1;
+      
+    return 0;
+}
+```
 
 ```llvm
-loop:
-  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
-  %next = add i32 %i, 1
-  br label %loop
+define i32 @main() {
+  entry:
+      br label %loop
+  
+  loop:
+      %i = phi i32 [ 0, %entry ], [ %next, %body ]
+  
+      %cmp = icmp slt i32 %i, 10
+      br i1 %cmp, label %body, label %exit
+  
+  body:
+      %next = add i32 %i, 1
+      br label %loop
+  
+  exit:
+      ret i32 0
+}
 ```
 
 While deleting an instruction, LLVM avoids treating a self-reference as a newly dead producer. Otherwise, a loop's bookkeeping could be incorrectly placed on the worklist.
