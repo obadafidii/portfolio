@@ -69,7 +69,7 @@ This post focuses on unused instructions. An instruction is removable when its r
 
 Instruction 5, `d: int = mul a b`, does not contribute to the program's goal: printing `sum`. `sum` comes from the addition of `a` and `b`; `c` is not used either. Both are candidates for removal.
 
-Compilers cannot rely on a human reading the program. So how do we build the pass?
+Compilers cannot rely on a human reading the program to know which instruction is dead so how do we build this optimization pass?
 
 ## Deleting unused instructions
 
